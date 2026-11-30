@@ -443,4 +443,163 @@ describe('ScheduleOverview.vue', () => {
     expect(wrapper.findAll('[data-test="organization-block"]').length).toBe(0)
     expect(apiFetch).toHaveBeenCalledWith(expect.stringContaining(`/api/schedules/overview?month=${month}`))
   })
+
+  // 客戶需求：「班別總覽目前僅為 7 日內，可切換為一個月檢視」
+  describe('週檢視／月檢視', () => {
+    const RadioGroupStub = {
+      name: 'ElRadioGroup',
+      props: ['modelValue'],
+      emits: ['update:modelValue'],
+      provide() {
+        return { radioGroupSelect: value => this.$emit('update:modelValue', value) }
+      },
+      template: '<div class="radio-group-stub"><slot /></div>'
+    }
+    const RadioButtonStub = {
+      name: 'ElRadioButton',
+      props: ['value'],
+      inject: ['radioGroupSelect'],
+      template: '<button class="radio-button-stub" @click="radioGroupSelect(value)"><slot /></button>'
+    }
+
+    const month = '2026-10'
+    const monthDays = Array.from({ length: 31 }, (_, index) => `${month}-${String(index + 1).padStart(2, '0')}`)
+
+    function mountOverview() {
+      setupApiMocks({
+        organizations: [{ _id: 'org-1', name: '台北總院' }],
+        departments: [{ _id: 'dept-1', name: '內科部', organization: 'org-1' }],
+        subDepartments: [{ _id: 'sub-1', name: '急診一科', department: 'dept-1' }],
+        overview: {
+          month,
+          days: monthDays,
+          organizations: [{
+            id: 'org-1',
+            name: '台北總院',
+            departments: [{
+              id: 'dept-1',
+              name: '內科部',
+              subDepartments: [{
+                id: 'sub-1',
+                name: '急診一科',
+                employees: [{
+                  id: 'emp-1',
+                  name: 'Alice',
+                  title: '護理師',
+                  schedules: [
+                    { date: monthDays[0], shiftId: 's1', shiftName: '早班' },
+                    { date: monthDays[30], shiftId: 's2', shiftName: '小夜班' }
+                  ]
+                }]
+              }]
+            }]
+          }]
+        }
+      })
+      return shallowMount(ScheduleOverview, {
+        global: {
+          stubs: {
+            'el-select': SelectStub,
+            'el-option': OptionStub,
+            'el-date-picker': DatePickerStub,
+            'el-button': ButtonStub,
+            'el-radio-group': RadioGroupStub,
+            'el-radio-button': RadioButtonStub,
+            'el-table': TableStub,
+            'el-table-column': ColumnStub,
+            'el-alert': AlertStub,
+            'el-skeleton': SkeletonStub,
+            'el-collapse': CollapseStub,
+            'el-collapse-item': CollapseItemStub
+          }
+        }
+      })
+    }
+
+    // 姓名、職稱以外的欄位都是日期欄
+    const dayColumnLabels = wrapper => wrapper
+      .findAll('.column-stub')
+      .map(column => column.attributes('data-label'))
+      .filter(label => label !== '姓名' && label !== '職稱')
+
+    beforeEach(() => {
+      window.localStorage.clear()
+    })
+
+    it('shows 7 days by default and the whole month after switching to 月檢視, and remembers the choice', async () => {
+      const wrapper = mountOverview()
+      await flush()
+      await flush()
+
+      expect(dayColumnLabels(wrapper)).toHaveLength(7)
+      expect(wrapper.find('[data-test="day-window-controls"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="subdepartment-block"]').text()).not.toContain('小夜班')
+
+      await wrapper.find('[data-test="view-mode-month"]').trigger('click')
+      await flush()
+
+      const labels = dayColumnLabels(wrapper)
+      expect(labels).toHaveLength(31)
+      expect(labels[0]).toBe('10/01(四)')
+      expect(labels[30]).toBe('10/31(六)')
+      // 月檢視沒有「前 7 天／後 7 天」，第 31 天的班也看得到
+      expect(wrapper.find('[data-test="day-window-controls"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="subdepartment-block"]').text()).toContain('小夜班')
+      expect(window.localStorage.getItem('hr.scheduleOverview.viewMode')).toBe('month')
+
+      await wrapper.find('[data-test="view-mode-week"]').trigger('click')
+      await flush()
+      expect(dayColumnLabels(wrapper)).toHaveLength(7)
+      expect(window.localStorage.getItem('hr.scheduleOverview.viewMode')).toBe('week')
+    })
+
+    it('opens in 月檢視 when this browser chose it last time', async () => {
+      window.localStorage.setItem('hr.scheduleOverview.viewMode', 'month')
+      const wrapper = mountOverview()
+      await flush()
+      await flush()
+
+      expect(dayColumnLabels(wrapper)).toHaveLength(31)
+      expect(wrapper.find('[data-test="day-window-controls"]').exists()).toBe(false)
+    })
+
+    it('falls back to 週檢視 and still switches when localStorage is unavailable', async () => {
+      const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new Error('SecurityError')
+      })
+      const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('SecurityError')
+      })
+      try {
+        const wrapper = mountOverview()
+        await flush()
+        await flush()
+        expect(dayColumnLabels(wrapper)).toHaveLength(7)
+
+        await wrapper.find('[data-test="view-mode-month"]').trigger('click')
+        await flush()
+        expect(dayColumnLabels(wrapper)).toHaveLength(31)
+        expect(messageMock.ElMessage.error).not.toHaveBeenCalled()
+      } finally {
+        getItem.mockRestore()
+        setItem.mockRestore()
+      }
+    })
+
+    it('exports the selected month in either view', async () => {
+      window.localStorage.setItem('hr.scheduleOverview.viewMode', 'week')
+      global.URL.createObjectURL = vi.fn(() => 'blob:url')
+      global.URL.revokeObjectURL = vi.fn()
+      const wrapper = mountOverview()
+      await flush()
+      await flush()
+      wrapper.vm.selectedMonth = month
+      await wrapper.find('[data-test="export-pdf"]').trigger('click')
+      await flush()
+
+      const exportCall = apiFetch.mock.calls.find(call => call[0].includes('/api/schedules/overview/export'))
+      expect(exportCall[0]).toContain(`month=${month}`)
+      expect(exportCall[0]).toContain('format=pdf')
+    })
+  })
 })

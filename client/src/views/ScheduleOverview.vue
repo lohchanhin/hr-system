@@ -15,6 +15,11 @@
         class="filter-control filter-control--month"
         @change="triggerOverviewReload"
       />
+      <!-- 週檢視一次看 7 天；月檢視把整個月放在同一張表（橫向捲動、姓名固定在左邊） -->
+      <el-radio-group v-model="viewMode" class="view-mode-switch" aria-label="檢視方式" data-test="view-mode-switch">
+        <el-radio-button value="week" data-test="view-mode-week">週檢視</el-radio-button>
+        <el-radio-button value="month" data-test="view-mode-month">月檢視</el-radio-button>
+      </el-radio-group>
       <el-select
         v-model="selectedOrganization"
         placeholder="全部機構"
@@ -140,7 +145,7 @@
                   <span class="unit-meta">{{ unit.employees.length }} 位人員</span>
                 </div>
                 <div class="unit-toolbar">
-                  <div class="day-window-controls">
+                  <div v-if="!isMonthView" class="day-window-controls" data-test="day-window-controls">
                     <el-button size="small" :disabled="dayWindowStart <= 0" @click="moveDayWindow(-dayWindowSize)">
                       前 {{ dayWindowSize }} 天
                     </el-button>
@@ -170,9 +175,10 @@
                     border
                     stripe
                     class="overview-table"
-                    :key="`${unit.id}-table`"
+                    :class="{ 'overview-table--month': isMonthView }"
+                    :key="`${unit.id}-table-${viewMode}`"
                   >
-                    <el-table-column prop="name" label="姓名" fixed="left" min-width="140">
+                    <el-table-column prop="name" label="姓名" fixed="left" :min-width="isMonthView ? 110 : 140">
                       <template #default="{ row }">
                         <div class="overview-person">
                           <EmployeeAvatar :employee="row" :size="24" class="overview-person-avatar" />
@@ -180,15 +186,25 @@
                         </div>
                       </template>
                     </el-table-column>
-                    <el-table-column prop="title" label="職稱" min-width="140" />
+                    <el-table-column prop="title" label="職稱" :min-width="isMonthView ? 90 : 140" />
                     <el-table-column
                       v-for="day in visibleDays"
                       :key="`${unit.id}-${day}`"
                       :label="formatDayLabel(day)"
-                      :min-width="110"
+                      :min-width="isMonthView ? 56 : 110"
+                      :class-name="isWeekendDay(day) ? 'is-weekend' : ''"
+                      :label-class-name="isWeekendDay(day) ? 'is-weekend' : ''"
+                      :align="isMonthView ? 'center' : 'left'"
                     >
+                      <!-- 月檢視的欄位窄：表頭分兩行（日期、星期） -->
+                      <template v-if="isMonthView" #header>
+                        <span class="month-day-head" data-test="month-day-head">
+                          <span class="month-day-head__date">{{ formatDayNumber(day) }}</span>
+                          <span class="month-day-head__weekday">{{ formatWeekday(day) }}</span>
+                        </span>
+                      </template>
                       <template #default="{ row }">
-                        <span class="shift-label" :class="{ empty: !row.entries[day] }">
+                        <span class="shift-label" :class="{ empty: !row.entries[day], 'shift-label--compact': isMonthView }">
                           {{ row.entries[day] || '—' }}
                         </span>
                       </template>
@@ -215,7 +231,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/api'
@@ -246,6 +262,29 @@ const unitPageSizeMap = ref({})
 const dayWindowSize = 7
 const dayWindowStart = ref(0)
 let requestSequence = 0
+
+// 週檢視／月檢視：記在這台瀏覽器，下次打開沿用。
+// 無痕視窗或封鎖網站資料時 localStorage 會丟錯，讀寫失敗就用預設的週檢視，不影響頁面
+const VIEW_MODE_STORAGE_KEY = 'hr.scheduleOverview.viewMode'
+
+function readStoredViewMode() {
+  try {
+    return window.localStorage.getItem(VIEW_MODE_STORAGE_KEY) === 'month' ? 'month' : 'week'
+  } catch (error) {
+    return 'week'
+  }
+}
+
+const viewMode = ref(readStoredViewMode())
+const isMonthView = computed(() => viewMode.value === 'month')
+
+watch(viewMode, mode => {
+  try {
+    window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode)
+  } catch (error) {
+    // 存不了就只在這次瀏覽有效
+  }
+})
 
 const toId = value => {
   if (!value && value !== 0) return ''
@@ -301,6 +340,7 @@ const isExportDisabled = computed(() => {
 })
 
 const visibleDays = computed(() => {
+  if (isMonthView.value) return days.value
   return days.value.slice(dayWindowStart.value, dayWindowStart.value + dayWindowSize)
 })
 
@@ -318,6 +358,23 @@ const formatDayLabel = day => {
   const date = dayjs(day)
   if (!date.isValid()) return day
   return `${date.format('MM/DD')}(${WEEKDAY_LABELS[date.day()]})`
+}
+
+// 月檢視的兩行表頭：日期數字、星期
+const formatDayNumber = day => {
+  const date = dayjs(day)
+  return date.isValid() ? String(date.date()) : day
+}
+
+const formatWeekday = day => {
+  const date = dayjs(day)
+  return date.isValid() ? WEEKDAY_LABELS[date.day()] : ''
+}
+
+// 週六、週日的欄位底色不同，週檢視與月檢視一致（PDF 匯出也一樣）
+const isWeekendDay = day => {
+  const date = dayjs(day)
+  return date.isValid() && (date.day() === 0 || date.day() === 6)
 }
 
 const buildTableRows = unit => {
@@ -716,6 +773,10 @@ onMounted(async () => {
   margin-left: 0;
 }
 
+.view-mode-switch {
+  flex: 0 0 auto;
+}
+
 .overview-count {
   color: var(--hr-gray-500);
   font-size: 13px;
@@ -897,6 +958,9 @@ onMounted(async () => {
 
 .unit-page-size {
   width: 120px;
+
+  /* 月檢視沒有前後 7 天的按鈕：每頁筆數仍靠右 */
+  margin-left: auto;
 }
 
 .unit-table-wrapper {
@@ -974,6 +1038,48 @@ onMounted(async () => {
 .shift-label.empty {
   background: #f1f5f9;
   color: #94a3b8;
+}
+
+/* 週六、週日：表頭字用紅色、格子灰底（蓋過 stripe 的隔列底色） */
+.overview-table :deep(th.el-table__cell.is-weekend) {
+  color: var(--hr-error);
+}
+
+.overview-table :deep(.el-table__body td.el-table__cell.is-weekend) {
+  background: var(--hr-gray-100);
+}
+
+/* 月檢視：整個月一張表，欄位縮窄；姓名欄固定在左邊，其餘橫向捲動 */
+.overview-table--month :deep(.el-table__cell .cell) {
+  padding: 0 4px;
+}
+
+.overview-table--month :deep(.el-table__cell) {
+  padding: 4px 0;
+}
+
+.month-day-head {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.2;
+}
+
+.month-day-head__date {
+  font-weight: 600;
+}
+
+.month-day-head__weekday {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.shift-label.shift-label--compact {
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.3;
 }
 
 @media (max-width: 768px) {

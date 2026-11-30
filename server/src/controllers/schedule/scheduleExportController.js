@@ -113,21 +113,168 @@ export async function exportScheduleOverview(req, res) {
     } catch (err) {
       return res.status(500).json({ error: '伺服器缺少產生 PDF 檔所需的元件（pdfkit），請聯絡系統管理員', code: 'PDF_MODULE_MISSING' });
     }
+    // 整個月一張表（A4 橫式），31 天也放得下；人多時自動換頁並重印表頭
+    // 下邊界設 0：換頁由 drawScheduleOverviewPdf 自己計算，避免 pdfkit 在頁尾的格子文字自動多開一頁
+    const doc = new PDFDocument({
+      size: 'A4',
+      layout: 'landscape',
+      margins: { top: OVERVIEW_PDF_MARGIN, left: OVERVIEW_PDF_MARGIN, right: OVERVIEW_PDF_MARGIN, bottom: 0 },
+    });
+    // 以前這裡沒有註冊中文字型，pdfkit 用內建的 Helvetica（沒有中文字），整份 PDF 都是亂碼。
+    // 和排班表、報表、薪資單的 PDF 用同一套字型來源（server/fonts 或 PDF_CHINESE_FONT_PATH）；
+    // 伺服器找不到中文字型時回 503 說明原因，不產生一份看不懂的檔案
+    try {
+      registerTraditionalChinesePdfFont(doc, 'OverviewChinese');
+    } catch (fontError) {
+      return res.status(503).json({
+        error: '伺服器沒有安裝中文字型，無法匯出 PDF。請聯絡系統管理員執行 setup-fonts.sh 或設定 PDF_CHINESE_FONT_PATH',
+        code: 'PDF_FONT_MISSING',
+      });
+    }
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filenameParts.join('-')}.pdf"`);
-    const doc = new PDFDocument();
-    doc.fontSize(16).text('排班概覽', { align: 'center' });
-    doc.moveDown();
-    rows.forEach((row) => {
-      doc.fontSize(12).text(
-        `${row.organization}\t${row.department}\t${row.subDepartment}\t${row.employee}\t${row.title}\t${row.date}\t${row.shift}`
-      );
-    });
     doc.pipe(res);
+    drawScheduleOverviewPdf(doc, overview);
     doc.end();
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+}
+
+const OVERVIEW_PDF_MARGIN = 28;
+const OVERVIEW_WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
+
+// 文字超過欄寬時截短加「…」：班別名稱較長時不要蓋到隔壁的日期欄
+function fitPdfText(doc, text, width) {
+  const value = String(text ?? '');
+  if (!value || doc.widthOfString(value) <= width) return value;
+  let cut = value;
+  while (cut.length > 1 && doc.widthOfString(`${cut}…`) > width) cut = cut.slice(0, -1);
+  return `${cut}…`;
+}
+
+// 班表總覽 PDF：每個小單位一張「姓名、職稱 + 每一天」的表，和畫面上的月檢視相同；週末欄位灰底
+function drawScheduleOverviewPdf(doc, overview) {
+  const days = Array.isArray(overview?.days) ? overview.days : [];
+  const pageWidth = doc.page.width;
+  const pageBottom = doc.page.height - OVERVIEW_PDF_MARGIN;
+  const left = OVERVIEW_PDF_MARGIN;
+  const tableWidth = pageWidth - OVERVIEW_PDF_MARGIN * 2;
+  const nameWidth = 60;
+  const titleWidth = 48;
+  const dayWidth = days.length ? (tableWidth - nameWidth - titleWidth) / days.length : 0;
+  const headerHeight = 20;
+  const rowHeight = 14;
+  const cellPadding = 1.5;
+  const borderColor = '#cbd5e1';
+  const weekendFill = '#f1f5f9';
+  const headerFill = '#e0f2fe';
+  const isWeekend = days.map((day) => [0, 6].includes(dayjs(day).day()));
+
+  const [year, monthNumber] = String(overview?.month || '').split('-');
+  doc.fillColor('#0f172a').fontSize(14)
+    .text(`班表總覽　${year}年${monthNumber}月`, left, OVERVIEW_PDF_MARGIN, { width: tableWidth, align: 'center' });
+  let y = doc.y + 6;
+
+  const drawCell = (text, x, cellY, width, height, { fill, fontSize = 6.5, align = 'center', color = '#0f172a' } = {}) => {
+    if (fill) doc.rect(x, cellY, width, height).fill(fill);
+    doc.rect(x, cellY, width, height).lineWidth(0.4).strokeColor(borderColor).stroke();
+    if (text === '' || text === null || text === undefined) return;
+    const lines = String(text).split('\n');
+    const available = width - cellPadding * 2;
+    // 先縮小字級（最小 4.5pt），還放不下才截短：四個字的班別名稱在月表的窄欄裡也能完整顯示
+    let size = fontSize;
+    doc.fontSize(size);
+    while (size > 4.5 && lines.some((line) => doc.widthOfString(line) > available)) {
+      size -= 0.5;
+      doc.fontSize(size);
+    }
+    doc.fillColor(color);
+    const lineHeight = size + 1;
+    let textY = cellY + (height - lineHeight * lines.length) / 2 + 0.5;
+    lines.forEach((line) => {
+      doc.text(fitPdfText(doc, line, available), x + cellPadding, textY, {
+        width: width - cellPadding * 2,
+        align,
+        lineBreak: false,
+      });
+      textY += lineHeight;
+    });
+  };
+
+  const drawTableHeader = () => {
+    drawCell('姓名', left, y, nameWidth, headerHeight, { fill: headerFill, fontSize: 7 });
+    drawCell('職稱', left + nameWidth, y, titleWidth, headerHeight, { fill: headerFill, fontSize: 7 });
+    days.forEach((day, index) => {
+      const date = dayjs(day);
+      drawCell(
+        `${date.date()}\n${OVERVIEW_WEEKDAY_LABELS[date.day()]}`,
+        left + nameWidth + titleWidth + dayWidth * index,
+        y,
+        dayWidth,
+        headerHeight,
+        { fill: isWeekend[index] ? weekendFill : headerFill, fontSize: 6.5 },
+      );
+    });
+    y += headerHeight;
+  };
+
+  const drawUnitHeading = (text) => {
+    doc.fontSize(9).fillColor('#0f172a').text(text, left, y, { width: tableWidth, lineBreak: false });
+    y += 13;
+  };
+
+  const units = [];
+  (overview?.organizations || []).forEach((org) => {
+    (org.departments || []).forEach((dept) => {
+      (dept.subDepartments || []).forEach((unit) => {
+        if (unit.employees?.length) units.push({ org, dept, unit });
+      });
+    });
+  });
+
+  if (!units.length) {
+    doc.fontSize(10).fillColor('#475569').text('這個月份與範圍沒有班表。', left, y, { width: tableWidth });
+    return;
+  }
+
+  units.forEach(({ org, dept, unit }, unitIndex) => {
+    const heading = `${org.name}／${dept.name}／${unit.name}（${unit.employees.length} 位人員）`;
+    // 標題、表頭和至少一列要在同一頁，不讓標題孤零零留在頁尾
+    if (unitIndex > 0) y += 8;
+    if (y + 13 + headerHeight + rowHeight > pageBottom) {
+      doc.addPage();
+      y = OVERVIEW_PDF_MARGIN;
+    }
+    drawUnitHeading(heading);
+    drawTableHeader();
+
+    unit.employees.forEach((emp) => {
+      if (y + rowHeight > pageBottom) {
+        doc.addPage();
+        y = OVERVIEW_PDF_MARGIN;
+        drawUnitHeading(`${heading}（續）`);
+        drawTableHeader();
+      }
+      const shiftByDay = new Map();
+      (emp.schedules || []).forEach((item) => {
+        if (!shiftByDay.has(item.date)) shiftByDay.set(item.date, item.shiftName || '');
+      });
+      drawCell(emp.name || '', left, y, nameWidth, rowHeight, { fontSize: 7, align: 'left' });
+      drawCell(emp.title || '', left + nameWidth, y, titleWidth, rowHeight, { fontSize: 6.5, align: 'left' });
+      days.forEach((day, index) => {
+        drawCell(
+          shiftByDay.get(day) || '',
+          left + nameWidth + titleWidth + dayWidth * index,
+          y,
+          dayWidth,
+          rowHeight,
+          { fill: isWeekend[index] ? weekendFill : null, fontSize: 6 },
+        );
+      });
+      y += rowHeight;
+    });
+  });
 }
 
 export async function exportSchedules(req, res) {

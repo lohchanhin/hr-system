@@ -2829,6 +2829,77 @@ const buildAuthHeader = (role = 'supervisor', overrides = {}) => {
         'attachment; filename="schedule-overview-202405-org-1.xlsx"'
       );
     });
+
+    // 客戶回報「右上角 PDF 匯出亂碼」：以前這個匯出沒有註冊中文字型，pdfkit 用內建 Helvetica（沒有中文字）
+    it('exports the overview PDF as a landscape month table with an embedded Traditional Chinese font', async () => {
+      currentRole = 'admin';
+      const { resolveTraditionalChinesePdfFont } = await import('../src/services/pdfFontService.js');
+      const zlib = await import('node:zlib');
+      const unit = (id, name) => ({ _id: id, name });
+      const dept = { _id: 'dept-1', name: '內科部', organization: { _id: 'org-1', name: '台北總院' } };
+      // 40 位人員：一頁放不下，要換頁並重印表頭
+      const fakeSchedules = Array.from({ length: 40 }, (_, index) => ({
+        _id: `sch-${index}`,
+        shiftId: index % 2 ? 's2' : 's1',
+        date: new Date(`2024-05-${String((index % 31) + 1).padStart(2, '0')}T00:00:00.000Z`),
+        employee: { _id: `emp-${index}`, name: `王小明${index}`, title: '護理師' },
+        department: dept,
+        subDepartment: unit('sub-1', '急診一科'),
+      }));
+      mockAttendanceSetting.findOne.mockReturnValue({
+        lean: jest.fn().mockResolvedValue({
+          shifts: [
+            { _id: 's1', name: '早班' },
+            { _id: 's2', name: '小夜班' },
+          ],
+        }),
+      });
+      mockShiftSchedule.find.mockReturnValue(buildPopulateChain(fakeSchedules));
+
+      const res = await request(app)
+        .get('/api/schedules/overview/export?month=2024-05&format=pdf')
+        .buffer(true)
+        .parse((response, callback) => {
+          const chunks = [];
+          response.on('data', (chunk) => chunks.push(chunk));
+          response.on('end', () => callback(null, Buffer.concat(chunks)));
+        });
+
+      if (!resolveTraditionalChinesePdfFont()) {
+        // 伺服器沒有中文字型：明確回報原因，不產生一份全是亂碼的 PDF
+        expect(res.status).toBe(503);
+        expect(res.body.code).toBe('PDF_FONT_MISSING');
+        return;
+      }
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toContain('application/pdf');
+      expect(res.headers['content-disposition']).toBe('attachment; filename="schedule-overview-202405.pdf"');
+      const pdf = toBuffer(res.body);
+      const raw = pdf.toString('latin1');
+      expect(raw.startsWith('%PDF')).toBe(true);
+      // 內嵌的 CID 字型（Type0）才有中文字；以前只有 Helvetica
+      expect(raw).toMatch(/\/Subtype\s*\/Type0/);
+      // A4 橫式，人多時換頁
+      expect(raw).toMatch(/\/MediaBox\s*\[0 0 841\.89 595\.28\]/);
+      expect((raw.match(/\/Type\s*\/Page\b/g) || []).length).toBeGreaterThan(1);
+
+      // 解開所有壓縮的 stream，ToUnicode 對照表要有畫面上的中文字：班（73ed）、早（65e9）、夜（591c）、王（738b）
+      const inflated = [];
+      const streamPattern = /stream\r?\n/g;
+      let match;
+      while ((match = streamPattern.exec(raw))) {
+        const start = match.index + match[0].length;
+        const end = raw.indexOf('endstream', start);
+        if (end < 0) break;
+        try {
+          inflated.push(zlib.inflateSync(pdf.subarray(start, end)).toString('latin1'));
+        } catch {
+          // 不是 Flate 壓縮的 stream（例如字型檔本身）就略過
+        }
+      }
+      const toUnicode = inflated.filter((text) => text.includes('begincmap')).join('\n').toLowerCase();
+      ['73ed', '65e9', '591c', '738b'].forEach((hex) => expect(toUnicode).toContain(`<${hex}>`));
+    });
   });
 
   // These two routes gate whether a supervisor is allowed to finalize/publish
