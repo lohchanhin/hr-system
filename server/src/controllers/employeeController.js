@@ -40,6 +40,11 @@ const toNum = (v) => {
   const n = Number(v)
   return Number.isNaN(n) ? undefined : n
 }
+// 可以留空的金額（勞保費自付額）：空白、null、不是數字都視為「自動計算」（null），負數當 0
+const toOptionalFee = (value) => {
+  const number = toNum(value)
+  return number === undefined ? null : Math.max(Math.round(number), 0)
+}
 // 加班補休總時數的輸入：有送 overtimeCompHours 就用（小時）；只送舊的積假（accumulatedLeave，天）就乘 8；都沒有回 undefined
 const readOvertimeCompInput = (annualLeave) => {
   const hours = toNum(annualLeave?.overtimeCompHours)
@@ -424,6 +429,7 @@ export function buildEmployeeDoc(body = {}, { autoOvertimeCalcDefault } = {}) {
     salaryItemAmounts: normalizeSalaryItemAmounts(body.salaryItemAmounts, salaryItems),
     monthlySalaryAdjustments: {
       healthInsuranceFee: toNum(body?.monthlySalaryAdjustments?.healthInsuranceFee) ?? 0,
+      laborInsuranceFee: toOptionalFee(body?.monthlySalaryAdjustments?.laborInsuranceFee),
       debtGarnishment: toNum(body?.monthlySalaryAdjustments?.debtGarnishment) ?? 0,
       otherDeductions: toNum(body?.monthlySalaryAdjustments?.otherDeductions) ?? 0,
       performanceBonus: toNum(body?.monthlySalaryAdjustments?.performanceBonus) ?? 0,
@@ -633,6 +639,10 @@ export function buildEmployeePatch(body = {}, existing = null) {
   if (isDefined(body.monthlySalaryAdjustments)) {
     const m = body.monthlySalaryAdjustments || {}
     put('monthlySalaryAdjustments.healthInsuranceFee', toNum(m.healthInsuranceFee) ?? 0)
+    // 沒送這個欄位（舊版畫面）就不動；送空白／null 代表改回自動計算
+    if (Object.prototype.hasOwnProperty.call(m, 'laborInsuranceFee')) {
+      put('monthlySalaryAdjustments.laborInsuranceFee', toOptionalFee(m.laborInsuranceFee))
+    }
     put('monthlySalaryAdjustments.debtGarnishment', toNum(m.debtGarnishment) ?? 0)
     put('monthlySalaryAdjustments.otherDeductions', toNum(m.otherDeductions) ?? 0)
     put('monthlySalaryAdjustments.performanceBonus', toNum(m.performanceBonus) ?? 0)

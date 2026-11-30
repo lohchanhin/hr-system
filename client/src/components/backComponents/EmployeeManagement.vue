@@ -750,6 +750,21 @@
                     <el-input-number v-model="employeeForm.dependentCount" :min="0" :step="1" :value-on-clear="0"
                       controls-position="right" />
                   </el-form-item>
+                  <!-- 勞保費自付額：空白＝薪資計算時依勞保投保薪資的級距自動計算（投保薪資改了也會跟著變）；
+                       有填就固定用填的金額。「帶入」把目前的試算值填進來再微調 -->
+                  <el-form-item label="勞保費自付額" prop="monthlySalaryAdjustments.laborInsuranceFee" data-test="labor-insurance-fee">
+                    <el-input-number v-model="employeeForm.monthlySalaryAdjustments.laborInsuranceFee" :min="0" :step="10"
+                      :value-on-clear="null" controls-position="right"
+                      :placeholder="laborInsuranceFeeEstimate != null ? `自動：${laborInsuranceFeeEstimate}` : '自動計算'" />
+                    <div class="hr-hint" data-test="labor-insurance-fee-hint">
+                      <template v-if="laborInsuranceFeeEstimate != null">
+                        依投保薪資試算 {{ laborInsuranceFeeEstimate.toLocaleString() }} 元
+                        <el-button link type="primary" size="small" data-test="labor-insurance-fee-apply"
+                          @click="applyLaborInsuranceFeeEstimate">帶入</el-button>
+                      </template>
+                      <template v-else>空白＝依勞保投保薪資自動計算</template>
+                    </div>
+                  </el-form-item>
                 </div>
               </section>
 
@@ -3575,6 +3590,8 @@ function normalizeMonthlySalaryAdjustments(source = {}) {
   const toNum = (v) => toNumberOrNull(v) ?? 0
   return {
     healthInsuranceFee: toNum(adj.healthInsuranceFee),
+    // 勞保費自付額可以留空（null＝自動計算），不能補成 0（0 是「不扣勞保費」）
+    laborInsuranceFee: toNumberOrNull(adj.laborInsuranceFee),
     debtGarnishment: toNum(adj.debtGarnishment),
     otherDeductions: toNum(adj.otherDeductions),
     performanceBonus: toNum(adj.performanceBonus),
@@ -4136,6 +4153,7 @@ const emptyEmployee = {
   // 每月薪資調整項目
   monthlySalaryAdjustments: {
     healthInsuranceFee: 0,
+    laborInsuranceFee: null,
     debtGarnishment: 0,
     otherDeductions: 0,
     performanceBonus: 0,
@@ -5390,7 +5408,48 @@ function buildAnnualLeaveForUpdate(annualLeave, snapshot) {
 // 連按兩次「編輯」、或點了列又點按鈕時，只處理最後一次；前一次載入回來的資料不能蓋掉後開的那一位
 let employeeDialogOpenGeneration = 0
 
+// 勞保級距表（試算勞保費自付額用）：打開員工視窗時讀一次；沒有薪資權限或讀取失敗就不顯示試算
+const laborInsuranceRates = ref([])
+let laborInsuranceRatesRequested = false
+async function loadLaborInsuranceRates() {
+  if (laborInsuranceRatesRequested) return
+  laborInsuranceRatesRequested = true
+  try {
+    const res = await apiFetch('/api/payroll/insurance/rates', {}, { autoRedirect: false })
+    if (!res?.ok) return
+    const data = await res.json().catch(() => null)
+    laborInsuranceRates.value = Array.isArray(data) ? data : []
+  } catch {
+    // 讀不到就只顯示「空白＝自動計算」
+  }
+}
+
+// 試算：與薪資計算相同的規則（勞保投保薪資，沒填時月薪的人用月薪），找大於等於它的最小級距，超過最高級取最高級
+const laborInsuranceFeeEstimate = computed(() => {
+  const rates = laborInsuranceRates.value.filter(rate => Number(rate?.insuredSalary) > 0)
+  if (!rates.length) return null
+  const form = employeeForm.value || {}
+  const insured = Number(form.laborInsuredSalary)
+  const monthly = form.salaryType === '月薪' ? Number(form.salaryAmount) : 0
+  const target = insured > 0 ? insured : (monthly > 0 ? monthly : 0)
+  if (!target) return null
+  let match = null
+  let top = null
+  for (const rate of rates) {
+    if (!top || Number(rate.insuredSalary) > Number(top.insuredSalary)) top = rate
+    if (Number(rate.insuredSalary) >= target && (!match || Number(rate.insuredSalary) < Number(match.insuredSalary))) match = rate
+  }
+  const fee = Number((match ?? top)?.workerFee)
+  return Number.isFinite(fee) ? Math.round(fee) : null
+})
+
+function applyLaborInsuranceFeeEstimate() {
+  if (laborInsuranceFeeEstimate.value == null) return
+  employeeForm.value.monthlySalaryAdjustments.laborInsuranceFee = laborInsuranceFeeEstimate.value
+}
+
 async function openEmployeeDialog(employeeId = null) {
+  loadLaborInsuranceRates()
   const generation = ++employeeDialogOpenGeneration
   autoOvertimeCalcTouched.value = false
   ensureDictionaryFallbacks()

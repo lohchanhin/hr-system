@@ -212,6 +212,8 @@ const employeeSchema = new Schema(
     monthlySalaryAdjustments: {
       // 扣款項目
       healthInsuranceFee: { type: Number, default: 0 }, // 健保費自付額
+      // 勞保費自付額：空白（null）＝依勞保投保薪資的級距自動計算；有填就以填的金額為準
+      laborInsuranceFee: { type: Number, min: 0, default: null },
       debtGarnishment: { type: Number, default: 0 }, // 債權扣押
       otherDeductions: { type: Number, default: 0 }, // 其他扣款
       

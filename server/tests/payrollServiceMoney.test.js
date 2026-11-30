@@ -165,6 +165,22 @@ describe('calculateEmployeePayroll：金額是整數元，各項加起來等於�
     expect(result).toMatchObject({ insuranceLevel: 28, insuredSalary: 45800, laborInsuranceFee: 1145 })
     expect(result.insuranceRate).toMatchObject({ level: 28, insuredSalary: 45800, workerFee: 1145, employerFee: 4008 })
   })
+
+  // 員工資料「勞保費自付額」：有填就用填的金額；空白（null）依級距自動計算；這次計算有指定（customData）仍然最優先
+  it('員工資料填了勞保費自付額就用它，空白時依級距自動計算', async () => {
+    const options = { insuranceRates: DEFAULT_LABOR_INSURANCE_RATES }
+    const manual = employee({ monthlySalaryAdjustments: { laborInsuranceFee: 900 } })
+    expect((await calculateEmployeePayroll(manual._id, '2026-10-01', {}, { ...options, employee: manual })).laborInsuranceFee).toBe(900)
+
+    const zero = employee({ monthlySalaryAdjustments: { laborInsuranceFee: 0 } })
+    expect((await calculateEmployeePayroll(zero._id, '2026-10-01', {}, { ...options, employee: zero })).laborInsuranceFee).toBe(0)
+
+    const automatic = employee({ monthlySalaryAdjustments: { laborInsuranceFee: null } })
+    expect((await calculateEmployeePayroll(automatic._id, '2026-10-01', {}, { ...options, employee: automatic })).laborInsuranceFee).toBe(1145)
+
+    const custom = await calculateEmployeePayroll(manual._id, '2026-10-01', { laborInsuranceFee: 700 }, { ...options, employee: manual })
+    expect(custom.laborInsuranceFee).toBe(700)
+  })
 })
 
 describe('findInsuranceLevelBySalary：級距邊界與最高級（帶入整張級距表）', () => {

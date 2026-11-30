@@ -120,6 +120,42 @@ describe('EmployeeManagement - 特休已使用時數不會被舊的編輯視窗�
     expect(JSON.parse(writeCalls('PUT')[0][1].body).name).toBe('王大明（改名）')
   })
 
+  // 勞保費自付額：空白＝自動計算（送 null）；依投保薪資試算，「帶入」把試算值填進欄位
+  it('勞保費自付額：依級距試算、帶入後送出金額；沒填時送 null（自動計算）', async () => {
+    const rates = [
+      { level: 1, insuredSalary: 29500, workerFee: 738 },
+      { level: 2, insuredSalary: 45800, workerFee: 1145 }
+    ]
+    const base = apiFetchMock.getMockImplementation()
+    apiFetchMock.mockImplementation(async (url, options = {}) => {
+      if (String(url).startsWith('/api/payroll/insurance/rates')) return ok(rates)
+      return base(url, options)
+    })
+    await mountAndOpen()
+    await flushPromises()
+    const form = wrapper.vm.employeeForm
+    expect(form.monthlySalaryAdjustments.laborInsuranceFee).toBeNull()
+
+    form.laborInsuredSalary = 30000
+    expect(wrapper.vm.laborInsuranceFeeEstimate).toBe(1145)
+    form.laborInsuredSalary = 60000
+    expect(wrapper.vm.laborInsuranceFeeEstimate).toBe(1145)
+    form.laborInsuredSalary = 0
+    form.salaryType = '月薪'
+    form.salaryAmount = 28000
+    expect(wrapper.vm.laborInsuranceFeeEstimate).toBe(738)
+
+    await wrapper.vm.saveEmployee()
+    await flushPromises()
+    expect(JSON.parse(writeCalls('PUT').at(-1)[1].body).monthlySalaryAdjustments.laborInsuranceFee).toBeNull()
+
+    wrapper.vm.applyLaborInsuranceFeeEstimate()
+    expect(form.monthlySalaryAdjustments.laborInsuranceFee).toBe(738)
+    await wrapper.vm.saveEmployee()
+    await flushPromises()
+    expect(JSON.parse(writeCalls('PUT').at(-1)[1].body).monthlySalaryAdjustments.laborInsuranceFee).toBe(738)
+  })
+
   it('管理員真的改了已使用時數：送出新的 usedHours，並附上打開視窗時的值 usedHoursBase', async () => {
     await mountAndOpen()
     server.employee.annualLeave.usedHours = 8 // 視窗開著時被簽核扣了 8 小時

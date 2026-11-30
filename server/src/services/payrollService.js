@@ -113,7 +113,13 @@ export async function calculateEmployeePayroll(employeeId, month, customData = {
   const insuranceRate = context.insuranceRates
     ? await findInsuranceLevelBySalary(laborInsuranceTarget, context.insuranceRates)
     : await findInsuranceLevelBySalary(laborInsuranceTarget);
-  const laborInsuranceFee = toMoney(customData.laborInsuranceFee ?? (insuranceRate?.workerFee || 0));
+  // 勞保費自付額：這次計算有指定就用；員工資料填了（每月薪資調整）就用填的；空白才依級距自動計算
+  const manualLaborFee = employee.monthlySalaryAdjustments?.laborInsuranceFee;
+  const hasManualLaborFee = manualLaborFee !== undefined && manualLaborFee !== null && manualLaborFee !== '' &&
+    Number.isFinite(Number(manualLaborFee));
+  const laborInsuranceFee = toMoney(
+    customData.laborInsuranceFee ?? (hasManualLaborFee ? Number(manualLaborFee) : (insuranceRate?.workerFee || 0))
+  );
 
   // 健保費自付額：優先使用自定義或每月手動覆寫；若設定了健保投保薪資或眷屬人數，則依健保級距 × (1 + min(眷屬人數, 3)) 自動計算
   const hasManualHealthOverride =
