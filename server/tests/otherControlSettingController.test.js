@@ -152,6 +152,42 @@ describe('otherControlSettingController - 寫入都經由 store.updateSettings',
     expect(updateSettings).toHaveBeenCalledTimes(1)
   })
 
+  it('PUT /item-settings 保留選項的備註（修剪空白），空白備註拿掉；其他屬性與字串選項不變', async () => {
+    const res = await request(app).put(`${BASE}/item-settings`).send({
+      C12: [
+        '特休假',
+        { name: '病假', code: 'SICK', note: '  需附診斷證明  ' },
+        { name: '事假', code: '事假', note: '   ' },
+        { name: '公假', code: '公假', note: null }
+      ],
+      C05: [{ label: '英文', levels: ['A1'] }]
+    })
+
+    expect(res.status).toBe(200)
+    expect(res.body.C12).toEqual([
+      '特休假',
+      { name: '病假', code: 'SICK', note: '需附診斷證明' },
+      { name: '事假', code: '事假' },
+      { name: '公假', code: '公假' }
+    ])
+    expect(res.body.C05).toEqual([{ label: '英文', levels: ['A1'] }])
+    expect(state.itemSettings.C12[1]).toEqual({ name: '病假', code: 'SICK', note: '需附診斷證明' })
+  })
+
+  it('PUT /item-settings 備註不是文字或超過 500 字時回 400 中文原因，不寫入', async () => {
+    const notText = await request(app).put(`${BASE}/item-settings`).send({ C12: [{ name: '病假', note: { a: 1 } }] })
+    const tooLong = await request(app).put(`${BASE}/item-settings`).send({ C12: [{ name: '病假', note: 'x'.repeat(501) }] })
+
+    expect(notText.status).toBe(400)
+    expect(notText.body).toEqual({ error: 'itemSettings.C12 的備註必須為文字' })
+    expect(tooLong.status).toBe(400)
+    expect(tooLong.body).toEqual({ error: '「病假」的備註最多 500 字，目前 501 字' })
+    expect(updateSettings).not.toHaveBeenCalled()
+
+    const exactly = await request(app).put(`${BASE}/item-settings`).send({ C12: [{ name: '病假', note: 'x'.repeat(500) }] })
+    expect(exactly.status).toBe(200)
+  })
+
   it('PUT /custom-fields 整份取代；非陣列回 400 且不碰 store', async () => {
     const bad = await request(app).put(`${BASE}/custom-fields`).send({ customFields: {} })
     expect(bad.status).toBe(400)

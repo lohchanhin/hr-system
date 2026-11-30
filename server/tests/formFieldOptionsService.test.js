@@ -97,6 +97,24 @@ describe('resolveFieldOptions', () => {
     expect(resolved.label).toBe('假別')
   })
 
+  // 假別的備註（字典項目裡設定）要跟著選項送到員工的申請單；沒有備註的選項形狀不變
+  it('passes the dictionary option note to the form options only when the option has one', async () => {
+    dictionaries.C12 = [
+      { name: '特休假', code: '特休假' },
+      { name: '病假', code: 'SICK', note: '  需附診斷證明  ' },
+      { name: '事假', code: '事假', note: '   ' },
+    ]
+    const field = { _id: 'f1', label: '假別', type_1: 'select', field_key: 'C12', options: [] }
+
+    const resolved = await service.resolveFieldOptions(field)
+
+    expect(resolved.options).toEqual([
+      { label: '特休假', value: '特休假' },
+      { label: '病假', value: '病假', note: '需附診斷證明' },
+      { label: '事假', value: '事假' },
+    ])
+  })
+
   it('auto-links a legacy field whose label ends with the dictionary code', async () => {
     // 客戶的欄位：選項是手動輸入的休假/事假/公假，沒有 field_key
     const field = { _id: 'f1', label: '假別類別 (C12)', type_1: 'select', options: ['休假', '事假', '公假'] }

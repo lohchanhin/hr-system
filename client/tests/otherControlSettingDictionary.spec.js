@@ -177,6 +177,62 @@ describe('字典項目', () => {
     expect(writes()).toHaveLength(1)
   })
 
+  it('假別（C12）的選項可以寫備註：新增、編輯都會送出 note，清空備註後回到原本的文字格式', async () => {
+    settings.itemSettings.C12 = ['特休假', { name: '病假', code: 'SICK', note: '需附診斷證明' }]
+    const wrapper = await mountPage()
+    wrapper.vm.activeDictionaryKey = 'C12'
+    await flushPromises()
+    // 表格有備註欄，沒有備註的顯示「—」
+    expect(wrapper.findAll('[data-test="option-note-preview"]').map((cell) => cell.text())).toEqual(['—', '需附診斷證明'])
+
+    // 編輯：帶出原本的備註
+    wrapper.vm.openOptionDialog('C12', 1)
+    await flushPromises()
+    expect(wrapper.vm.optionForm).toMatchObject({ name: '病假', code: 'SICK', note: '需附診斷證明' })
+    expect(wrapper.vm.optionNoteEnabled).toBe(true)
+    wrapper.vm.optionForm.note = '  需附診斷證明，三日以上另附收據  '
+    await wrapper.vm.saveOption()
+    expect(writes()[0].body).toEqual({
+      C12: ['特休假', { name: '病假', code: 'SICK', note: '需附診斷證明，三日以上另附收據' }],
+    })
+
+    // 新增：有備註的存成物件
+    wrapper.vm.openOptionDialog('C12')
+    Object.assign(wrapper.vm.optionForm, { name: '公假', note: '請附公文' })
+    await wrapper.vm.saveOption()
+    expect(writes()[1].body.C12[2]).toEqual({ name: '公假', code: '公假', note: '請附公文' })
+
+    // 清空備註：名稱與代碼相同的選項回到文字格式
+    wrapper.vm.openOptionDialog('C12', 2)
+    wrapper.vm.optionForm.note = '   '
+    await wrapper.vm.saveOption()
+    expect(writes()[2].body.C12[2]).toBe('公假')
+  })
+
+  it('其他字典的對話框沒有備註欄位，編輯時也不動選項原本的屬性', async () => {
+    const wrapper = await mountPage()
+    wrapper.vm.openOptionDialog('C03', 0)
+    await flushPromises()
+    // 對話框掛在 body 上（其他測試開過的也還在），所以用 optionNoteEnabled 判斷備註欄位是否顯示
+    expect(wrapper.vm.optionNoteEnabled).toBe(false)
+    expect(wrapper.find('[data-test="option-note-preview"]').exists()).toBe(false)
+    wrapper.vm.optionForm.note = '不應該送出'
+    await wrapper.vm.saveOption()
+    expect(writes()[0].body).toEqual({ C03: ['助理', '專員'] })
+  })
+
+  it('在自訂欄位改「假別類別 (C12)」的選項時，字典裡原本的備註會保留', async () => {
+    settings.customFields = [{ label: '假別類別 (C12)', fieldKey: 'C12', type: 'select', category: 'dictionary', required: true }]
+    settings.itemSettings.C12 = ['特休假', { name: '病假', code: 'SICK', note: '需附診斷證明' }]
+    const wrapper = await mountPage()
+    wrapper.vm.openFieldDialog(0)
+    wrapper.vm.fieldForm.optionsList.push({ id: 999, name: '公假', code: '' })
+    await wrapper.vm.saveField()
+
+    const dictionaryWrite = writes().find((call) => call.url === '/api/other-control-settings/item-settings')
+    expect(dictionaryWrite.body.C12).toEqual(['特休假', { name: '病假', code: 'SICK', note: '需附診斷證明' }, '公假'])
+  })
+
   it('連按兩下儲存只送一次', async () => {
     const wrapper = await mountPage()
     wrapper.vm.openOptionDialog('C03')

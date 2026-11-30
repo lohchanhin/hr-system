@@ -1,4 +1,5 @@
 import OtherControlSetting from '../models/OtherControlSetting.js'
+import { normalizeDictionaryNote } from '../utils/dictionaryNote.js'
 
 // 其他控制設定的持久化層：整份設定存成 OtherControlSetting 集合中的單一文件（key: 'default'）。
 // 字典項目（itemSettings）、自訂欄位、表單分類等都由這裡讀寫，伺服器重啟後不會回到預設值。
@@ -394,10 +395,12 @@ function normalizeDictionaryItem(item) {
   const code = pickText(item, ['code', 'value', 'key', 'id'])
   const name = pickText(item, ['name', 'label', 'text']) || code
   if (!name) return null
-  return { name, code: code || name }
+  // 有備註才帶 note，沒有備註的選項維持 { name, code }
+  const note = normalizeDictionaryNote(item.note)
+  return note ? { name, code: code || name, note } : { name, code: code || name }
 }
 
-/** 把字典陣列正規化成 [{ name, code }]：字串與物件都接受，略過空白項目，同名只留第一筆。 */
+/** 把字典陣列正規化成 [{ name, code, note? }]：字串與物件都接受，略過空白項目，同名只留第一筆。 */
 export function normalizeDictionaryItems(items) {
   if (!Array.isArray(items)) return []
   const seen = new Set()
@@ -411,7 +414,7 @@ export function normalizeDictionaryItems(items) {
   return result
 }
 
-/** 取得指定字典（例如 C12）目前的項目，格式為 [{ name, code }]；字典不存在或沒有項目時回傳空陣列。 */
+/** 取得指定字典（例如 C12）目前的項目，格式為 [{ name, code, note? }]；字典不存在或沒有項目時回傳空陣列。 */
 export async function getDictionaryItems(key) {
   const dictionaryKey = typeof key === 'string' ? key.trim() : ''
   if (!dictionaryKey) return []

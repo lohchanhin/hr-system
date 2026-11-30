@@ -74,6 +74,17 @@
             :value="opt.value"
           />
         </el-select>
+        <!-- 選到的選項有備註（字典項目裡設定，例如假別的「需附診斷證明」）：顯示在下拉下方，沒選或沒有備註就不顯示 -->
+        <el-alert
+          v-if="fld.type_1==='select' && selectedNoteOf(fld)"
+          type="info"
+          :closable="false"
+          show-icon
+          class="option-note"
+          data-test="option-note"
+        >
+          <template #title><span class="option-note__text">{{ selectedNoteOf(fld) }}</span></template>
+        </el-alert>
 
         <!-- checkbox：有選項是複選群組，沒有選項是單一勾選（是 / 否） -->
         <el-checkbox-group
@@ -231,6 +242,13 @@ const hoursPrecision = computed(() => {
   return text.includes('.') ? text.split('.')[1].length : 0
 })
 const optionsOf = (field) => normalizeFieldOptions(field)
+// 目前選到的選項的備註（下拉欄位）；沒選、選項不在清單裡或沒有備註時回傳空字串
+const selectedNoteOf = (field) => {
+  const value = props.modelValue[field._id]
+  if (value === undefined || value === null || value === '') return ''
+  const option = optionsOf(field).find(opt => String(opt.value) === String(value))
+  return option?.note || ''
+}
 const keptFor = (field) => {
   const kept = props.keptAttachments?.[field._id]
   return Array.isArray(kept) ? kept : []
@@ -295,6 +313,18 @@ function onFilesExceed(fieldId) {
   flex: 0 0 100%;
   width: 100%;
 }
+/* 選項備註：和下拉同寬（手機佔滿整列），多行備註保留換行 */
+.option-note {
+  flex: 0 0 100%;
+  margin-top: 8px;
+  max-width: 320px;
+}
+.option-note__text {
+  white-space: pre-line;
+  word-break: break-word;
+  font-weight: normal;
+  line-height: 1.6;
+}
 .file-field {
   width: 100%;
 }
@@ -311,7 +341,8 @@ function onFilesExceed(fieldId) {
     margin-bottom: 16px;
   }
   .field-control,
-  .field-control--date {
+  .field-control--date,
+  .option-note {
     max-width: none;
   }
   /* 點擊區至少 44px */

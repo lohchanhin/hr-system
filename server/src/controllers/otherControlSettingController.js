@@ -4,6 +4,7 @@ import {
   updateSettings,
   resetSettings
 } from '../services/otherControlSettingsStore.js'
+import { MAX_DICTIONARY_NOTE_LENGTH } from '../utils/dictionaryNote.js'
 
 // 所有設定（字典項目、自訂欄位、表單分類、通知／資安／整合設定、自動化規則）都存在資料庫，
 // 預設值與合併邏輯集中在 services/otherControlSettingsStore.js。
@@ -113,6 +114,36 @@ export async function getItemSettings(req, res) {
   }
 }
 
+/*
+ * 字典選項的備註（note）：員工在簽核申請選到這個選項時會看到（例如假別的「需附診斷證明」）。
+ * 存進資料庫前去掉前後空白；空白的備註直接拿掉，選項維持原本的格式；不是文字或超過上限時整筆不存，回中文原因。
+ * 選項的其他屬性（例如語言能力的等級清單）原樣保留。
+ */
+function sanitizeDictionaryNotes(payload) {
+  const itemSettings = {}
+  for (const [key, items] of Object.entries(payload)) {
+    const next = []
+    for (const item of items) {
+      if (!item || typeof item !== 'object' || Array.isArray(item) || !Object.prototype.hasOwnProperty.call(item, 'note')) {
+        next.push(item)
+        continue
+      }
+      const { note, ...rest } = item
+      if (note !== null && note !== undefined && typeof note !== 'string') {
+        return { error: `itemSettings.${key} 的備註必須為文字` }
+      }
+      const text = typeof note === 'string' ? note.trim() : ''
+      if (text.length > MAX_DICTIONARY_NOTE_LENGTH) {
+        const name = rest.name || rest.label || rest.code || ''
+        return { error: `「${name}」的備註最多 ${MAX_DICTIONARY_NOTE_LENGTH} 字，目前 ${text.length} 字` }
+      }
+      next.push(text ? { ...rest, note: text } : rest)
+    }
+    itemSettings[key] = next
+  }
+  return { itemSettings }
+}
+
 export async function updateItemSettings(req, res) {
   const payload = req.body
 
@@ -127,12 +158,17 @@ export async function updateItemSettings(req, res) {
     return res.status(400).json({ error: `itemSettings.${key} 必須為陣列` })
   }
 
+  const sanitized = sanitizeDictionaryNotes(payload)
+  if (sanitized.error) {
+    return res.status(400).json({ error: sanitized.error })
+  }
+
   try {
     // 只取代有送來的字典陣列，其餘字典維持原樣
     const settings = await updateSettings((current) => {
       current.itemSettings = {
         ...current.itemSettings,
-        ...payload
+        ...sanitized.itemSettings
       }
     })
     res.json(settings.itemSettings)

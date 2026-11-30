@@ -61,6 +61,7 @@ export function getDictionaryKeyCandidate(field) {
 /**
  * 字典項目 → 表單選項。value 刻意與 label 同為名稱：請假與特休扣減邏輯比對的是「特休假」這類名稱，
  * 既有的字串選項也是同樣的行為。
+ * 字典選項有備註（例如假別的「需附診斷證明」）時帶上 note，員工在申請單選到這個選項就會看到；沒有備註的選項形狀不變。
  */
 export function buildDictionaryOptions(items) {
   const seen = new Set()
@@ -70,7 +71,8 @@ export function buildDictionaryOptions(items) {
     const text = name === undefined || name === null ? '' : String(name).trim()
     if (!text || seen.has(text)) continue
     seen.add(text)
-    options.push({ label: text, value: text })
+    const note = typeof item?.note === 'string' ? item.note.trim() : ''
+    options.push(note ? { label: text, value: text, note } : { label: text, value: text })
   }
   return options
 }

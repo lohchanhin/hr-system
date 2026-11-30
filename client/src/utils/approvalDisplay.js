@@ -134,9 +134,14 @@ export function normalizeFieldOptions(field) {
   const opt = field?.options
   if (!opt) return []
   if (Array.isArray(opt)) {
-    return opt.map(v => (typeof v === 'string'
-      ? { label: v, value: v }
-      : { label: v.label ?? v.name ?? v.value ?? v.code, value: v.value ?? v.label ?? v.name ?? v.code }))
+    return opt.map((v) => {
+      if (typeof v === 'string') return { label: v, value: v }
+      const option = { label: v.label ?? v.name ?? v.value ?? v.code, value: v.value ?? v.label ?? v.name ?? v.code }
+      // 連結字典的選項可能帶備註（例如假別的「需附診斷證明」），申請時選到就顯示在欄位下方；沒有備註的選項形狀不變
+      const note = typeof v.note === 'string' ? v.note.trim() : ''
+      if (note) option.note = note
+      return option
+    })
   }
   return Object.entries(opt).map(([k, v]) => ({ label: String(v), value: String(k) }))
 }

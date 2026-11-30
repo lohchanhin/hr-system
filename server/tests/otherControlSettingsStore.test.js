@@ -427,6 +427,32 @@ describe('otherControlSettingsStore - dictionaries', () => {
     ])
   })
 
+  it('getDictionaryItems 保留選項的備註（修剪空白、超過 500 字截斷），沒有備註的與字串選項維持 { name, code }', async () => {
+    fakeModel.__seed(
+      storedDocument({
+        itemSettings: {
+          C12: [
+            '特休假',
+            { name: '病假', code: 'SICK', note: '  需附診斷證明\n三日以上另附收據  ' },
+            { name: '事假', code: '事假', note: '   ' },
+            { name: '公假', code: '公假', note: 12 },
+            { name: '喪假', code: '喪假', note: 'x'.repeat(600) }
+          ]
+        }
+      })
+    )
+
+    const items = await store.getDictionaryItems('C12')
+
+    expect(items.slice(0, 4)).toEqual([
+      { name: '特休假', code: '特休假' },
+      { name: '病假', code: 'SICK', note: '需附診斷證明\n三日以上另附收據' },
+      { name: '事假', code: '事假' },
+      { name: '公假', code: '公假' }
+    ])
+    expect(items[4].note).toHaveLength(500)
+  })
+
   it('getDictionaryItems 對複合字典（C05 語言能力）使用 label 當名稱', async () => {
     expect((await store.getDictionaryItems('C05')).map((item) => item.name)).toEqual(['英文', '日文'])
   })

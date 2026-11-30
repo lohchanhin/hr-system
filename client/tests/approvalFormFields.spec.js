@@ -129,6 +129,37 @@ describe('ApprovalFormFields', () => {
     )
     expect(wrapper.findAll('.el-select')).toHaveLength(4)
   })
+
+  // 假別的備註（其他控制設定 → 字典項目 C12）：選到有備註的假別就顯示在欄位下方
+  it('選到有備註的選項時在下拉下方顯示備註；沒選、或選到沒有備註的選項時不顯示', async () => {
+    const fields = [{
+      _id: 'type',
+      label: '假別類別 (C12)',
+      type_1: 'select',
+      options: [
+        { label: '特休假', value: '特休假' },
+        { label: '病假', value: '病假', note: '需附診斷證明\n三日以上請附收據' },
+      ],
+    }]
+    const wrapper = mountFields(fields)
+    expect(wrapper.find('[data-test="option-note"]').exists()).toBe(false)
+
+    wrapper.vm.formData = { ...wrapper.vm.formData, type: '病假' }
+    await flushPromises()
+    const note = wrapper.find('[data-test="option-note"]')
+    expect(note.exists()).toBe(true)
+    expect(wrapper.find('.el-alert--info').exists()).toBe(true)
+    expect(wrapper.find('.option-note__text').text()).toBe('需附診斷證明\n三日以上請附收據')
+    expect(wrapper.find('.el-alert__close-btn').exists()).toBe(false)
+
+    wrapper.vm.formData = { ...wrapper.vm.formData, type: '特休假' }
+    await flushPromises()
+    expect(wrapper.find('[data-test="option-note"]').exists()).toBe(false)
+
+    wrapper.vm.formData = { ...wrapper.vm.formData, type: '' }
+    await flushPromises()
+    expect(wrapper.find('[data-test="option-note"]').exists()).toBe(false)
+  })
 })
 
 // 請假「時數」欄位：以小時為單位（0.5 的倍數），上限是所選期間最多可請的時數

@@ -55,6 +55,11 @@
               <el-table-column type="index" width="60" label="#" />
               <el-table-column prop="name" label="選項名稱" min-width="160" />
               <el-table-column prop="code" label="代碼" width="160" />
+              <el-table-column v-if="NOTE_DICTIONARY_KEYS.has(activeDictionaryKey)" label="備註" min-width="200" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <span data-test="option-note-preview">{{ row.note || '—' }}</span>
+                </template>
+              </el-table-column>
               <el-table-column label="排序" width="140">
                 <template #default="{ $index }">
                   <el-button
@@ -192,6 +197,18 @@
         <el-form-item label="選項代碼">
           <el-input v-model="optionForm.code" placeholder="不填則與名稱相同" />
           <div v-if="editingOptionIndex > -1" class="hr-hint" data-test="option-rename-hint">修改名稱或代碼不會更新已經填好的資料：選過這個選項的員工資料與申請單仍保留原本的文字。</div>
+        </el-form-item>
+        <el-form-item v-if="optionNoteEnabled" label="備註">
+          <el-input
+            v-model="optionForm.note"
+            type="textarea"
+            :rows="3"
+            :maxlength="OPTION_NOTE_MAX_LENGTH"
+            show-word-limit
+            placeholder="例如：需附診斷證明"
+            data-test="option-note-input"
+          />
+          <div class="hr-hint">員工在簽核申請選到這個假別時，會在欄位下方看到備註。</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -527,6 +544,20 @@ function fieldOptionsAsDictionary(options) {
     .map(option => ({ name: option.name || option.code, code: option.code || option.name }))
 }
 
+// 自訂欄位的對話框只編輯選項的名稱與代碼：存回字典時，同一個選項（代碼或名稱相同）原本的其他屬性
+// （假別的備註、語言能力的等級清單）要保留，不能因為改了「假別類別 (C12)」欄位就把字典裡的備註洗掉
+function withDictionaryExtras(dictionaryKey, options) {
+  const current = Array.isArray(itemSettings.value[dictionaryKey]) ? itemSettings.value[dictionaryKey] : []
+  return options.map(option => {
+    const existing = current.find(item => item?.code === option.code) || current.find(item => item?.name === option.name)
+    if (!existing || typeof existing !== 'object') return option
+    const next = { ...existing, name: option.name, code: option.code }
+    if ('label' in existing) next.label = option.name
+    if ('value' in existing) next.value = option.code
+    return next
+  })
+}
+
 /*
  * 有選項的自訂欄位（單選、複選、複合加選）也列在「字典項目」：以前左邊只有固定的 C03–C14，
  * 新增的自訂欄位（例如 C15）看不到，選項只能在自訂欄位的對話框裡改。
@@ -631,7 +662,13 @@ const savedDictionaryKeys = ref(new Set())
 const optionDialogVisible = ref(false)
 const editingOptionIndex = ref(-1)
 const optionSaving = ref(false)
-const optionForm = ref({ dictionaryKey: activeDictionaryKey.value, name: '', code: '' })
+const optionForm = ref({ dictionaryKey: activeDictionaryKey.value, name: '', code: '', note: '' })
+// 可以寫備註的字典：假別（C12）的備註會在員工的請假單選到這個假別時顯示。
+// 其他字典用在員工管理等地方，員工看不到備註，所以不顯示這個欄位（伺服器仍會保留選項原本的備註）
+const NOTE_DICTIONARY_KEYS = new Set(['C12'])
+// 與伺服器的上限相同（server/src/utils/dictionaryNote.js）
+const OPTION_NOTE_MAX_LENGTH = 500
+const optionNoteEnabled = computed(() => NOTE_DICTIONARY_KEYS.has(optionForm.value.dictionaryKey))
 
 const dictionaryLabelOf = (key) => dictionaryDefinitions.value.find(dict => dict.key === key)?.label || key || ''
 
@@ -1165,14 +1202,16 @@ function openOptionDialog(dictionaryKey = activeDictionaryKey.value, index = -1)
       optionForm.value = {
         dictionaryKey,
         name: target.name,
-        code: target.code
+        code: target.code,
+        note: typeof target.note === 'string' ? target.note : ''
       }
     }
   } else {
     optionForm.value = {
       dictionaryKey: dictionaryKey || dictionaryDefinitions.value[0]?.key || '',
       name: '',
-      code: ''
+      code: '',
+      note: ''
     }
   }
   optionDialogVisible.value = true
@@ -1216,18 +1255,29 @@ async function saveOption() {
     ElMessage.warning(`「${dictionaryLabelOf(dictionaryKey)}」已經有名稱或代碼相同的選項「${duplicated.name}」`)
     return
   }
+  // 備註只在可以寫備註的字典（假別）處理；清空備註就拿掉 note，選項回到原本的儲存格式
+  const noteEnabled = NOTE_DICTIONARY_KEYS.has(dictionaryKey)
+  const note = noteEnabled ? String(optionForm.value.note ?? '').trim() : ''
+  if (note.length > OPTION_NOTE_MAX_LENGTH) {
+    ElMessage.warning(`備註最多 ${OPTION_NOTE_MAX_LENGTH} 字`)
+    return
+  }
   const options = [...current]
   if (editing) {
-    // 保留這個選項原本的其他屬性（例如語言能力的等級清單），只換名稱與代碼
+    // 保留這個選項原本的其他屬性（例如語言能力的等級清單），只換名稱、代碼（與假別的備註）
     const existing = options[editingOptionIndex.value] && typeof options[editingOptionIndex.value] === 'object'
       ? options[editingOptionIndex.value]
       : {}
     const next = { ...existing, name, code }
     if ('label' in existing) next.label = name
     if ('value' in existing) next.value = code
+    if (noteEnabled) {
+      if (note) next.note = note
+      else delete next.note
+    }
     options.splice(editingOptionIndex.value, 1, next)
   } else {
-    options.push({ name, code })
+    options.push(note ? { name, code, note } : { name, code })
   }
   optionSaving.value = true
   try {
@@ -1334,7 +1384,7 @@ async function saveField() {
   delete sanitizedField.optionsList
   // 有選項的欄位改成字典類：選項存在同一個代碼的字典，「字典項目」也看得到、改得到
   if (shouldIncludeOptions) sanitizedField.category = 'dictionary'
-  const dictionaryOptions = shouldIncludeOptions ? fieldOptionsAsDictionary(parsedOptions) : null
+  const dictionaryOptions = shouldIncludeOptions ? withDictionaryExtras(fieldKey, fieldOptionsAsDictionary(parsedOptions)) : null
 
   const updatedField = JSON.parse(JSON.stringify(sanitizedField))
 
