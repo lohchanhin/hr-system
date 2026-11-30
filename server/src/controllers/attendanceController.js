@@ -219,10 +219,15 @@ export async function listRecords(req, res) {
     }
     if (range) query.timestamp = range;
 
+    // 手動補登的記錄附上補登、修改的人（只有姓名），出勤管理的清單才看得出是誰補的
     const records = await AttendanceRecord.find(query)
       .sort({ timestamp: -1 })
       .limit(limit)
-      .populate('employee', ATTENDANCE_EMPLOYEE_SELECT);
+      .populate([
+        { path: 'employee', select: ATTENDANCE_EMPLOYEE_SELECT },
+        { path: 'createdBy', select: 'name' },
+        { path: 'updatedBy', select: 'name' },
+      ]);
     res.json(records);
   } catch (err) {
     // 員工編號不是有效的 _id：是查詢條件的問題，不是伺服器錯誤

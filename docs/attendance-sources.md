@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | `online` | 線上 | `POST /api/attendance`（線上打卡，伺服器時間） |
 | `import` | 指紋匯入 | `POST /api/attendance/import`（考勤機檔案匯入） |
-| `manual` | 手動補登 | 保留給日後的補登功能，目前沒有程式寫入 |
+| `manual` | 手動補登 | `POST /api/attendance/manual`（管理者在「出勤管理 → 補登打卡」替員工補登，見下方「手動補登」） |
 | 沒有欄位（`legacy`） | 未標示 | 這次調整以前的舊資料（線上或匯入都有可能），不回填 |
 
 - 欄位沒有預設值，舊資料維持原樣，部署時不需要資料遷移；讀取時沒有來源一律視為 `legacy`，照常參與計算。
@@ -53,6 +53,28 @@
   - 今天排休、明天大夜：23:00 以後的簽到照樣可以打（記在明天的班）；其他時間、其他動作仍以「今日為休息日」回覆。
   - 昨天夜班（20:00-08:00）接今天日班：07:55 的簽到算今天的日班、08:05 的簽退算昨天的夜班（原本兩個都會被擋）。
   - 明天的班只在現在已經落在它的打卡時段內時才看；其他情況（包含錯誤訊息）與原本相同。
+
+## 手動補登
+
+客戶 2026/11/30 的要求：「管理者帳號手動補考勤紀錄」（員工忘了打卡、考勤機故障時，由管理者補一筆）。
+
+`server/src/controllers/attendanceManualController.js`、畫面 `client/src/components/backComponents/AttendanceManualPunchDialog.vue`
+
+- 權限：與考勤匯入的路由相同，只有 `admin`、`hr_admin`（其他角色 403）。
+- `POST /api/attendance/manual`：`{ employee, action, date: 'YYYY-MM-DD', time: 'HH:mm', reason }`
+  - 動作：上班簽到 `clockIn`、下班簽退 `clockOut`、外出登記 `outing`、休息 `breakIn`（與資料表的動作相同）。
+  - 日期、時間是考勤時區（台灣）的時間，精確到分鐘；不可晚於現在，年份不可早於 2000。
+  - 原因必填（最多 200 字），存在 `remark`，打卡清單的「備註」欄看得到。
+  - 同一位員工、同一個動作、同一分鐘已經有打卡（不論來源）時回 409，與匯入的重複判斷相同。
+  - 記錄的欄位與指紋匯入的完全相同（`employee`、`action`、`timestamp`、`remark`，沒有 `punchKey`），`source: 'manual'`，
+    另外記下補登的人 `createdBy`。工時、遲到早退、報表與薪資都不分來源，補登的打卡與匯入的一樣算進去（簽到取最早、簽退取最晚）。
+- `PUT /api/attendance/manual/:id`（動作、日期、時間、原因；不能換員工，記下 `updatedBy`、`updatedAt`）、`DELETE /api/attendance/manual/:id`：
+  只限 `source: 'manual'` 的記錄；線上打卡與指紋匯入的記錄是原始資料，修改、刪除一律 403。
+- 新增、修改、刪除都寫入稽核記錄（`ATTENDANCE_MANUAL_CREATE`／`UPDATE`／`DELETE`，含員工、動作、時間、原因；修改有前後內容）。
+- 打卡記錄 API 的每一筆多附 `createdBy`、`updatedBy`（只有姓名）；出勤管理的清單在「手動補登」標籤上顯示補登與修改的人，
+  操作欄只有手動補登的記錄有「編輯」「刪除」。
+- 補登的簽到、簽退會讓員工自己的線上打卡視為「這一班已經打過」（與線上打卡相同，409）；指紋匯入的才不擋。
+- 測試：`server/tests/attendanceManual.test.js`、`client/src/components/backComponents/__tests__/AttendanceManualPunchDialog.spec.js`、`client/tests/attendanceManagement.spec.js`。
 
 ## 計算：簽到取最早、簽退取最晚
 

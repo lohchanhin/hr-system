@@ -1,4 +1,4 @@
-<!-- 出勤管理：查詢打卡記錄（線上、指紋匯入）與匯入考勤機資料 -->
+<!-- 出勤管理：查詢打卡記錄（線上、指紋匯入、手動補登）、匯入考勤機資料與補登打卡 -->
 <template>
   <div class="attendance-management">
     <PageHeader title="出勤管理" subtitle="查詢打卡記錄，匯入考勤機（指紋）資料；時間一律以台灣時間顯示">
@@ -44,6 +44,8 @@
         <el-button type="primary" plain :loading="loading" data-test="record-search" @click="fetchRecords">查詢</el-button>
         <span class="hr-toolbar__spacer" />
         <span class="record-count" data-test="record-count">{{ countText }}</span>
+        <!-- 頁首已有主要按鈕「匯入考勤資料」，這裡用預設樣式 -->
+        <el-button data-test="manual-punch-button" @click="openManualPunch()">補登打卡</el-button>
       </div>
 
       <el-alert
@@ -86,12 +88,36 @@
         </el-table-column>
         <el-table-column label="來源" width="120">
           <template #default="{ row }">
-            <el-tag :type="attendanceSourceTagType(row.source)" size="small" disable-transitions>
+            <!-- 手動補登的記錄：滑過標籤看是誰補登、誰修改過（原因在「備註」欄） -->
+            <el-tooltip v-if="isManual(row)" :content="manualPunchInfo(row)" placement="top">
+              <el-tag :type="attendanceSourceTagType(row.source)" size="small" disable-transitions data-test="record-manual-tag">
+                {{ attendanceSourceLabel(row.source) }}
+              </el-tag>
+            </el-tooltip>
+            <el-tag v-else :type="attendanceSourceTagType(row.source)" size="small" disable-transitions>
               {{ attendanceSourceLabel(row.source) }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="remark" label="備註" min-width="160" show-overflow-tooltip />
+        <!-- 只有手動補登的記錄可以編輯、刪除；線上打卡與指紋匯入是原始資料，不能變更 -->
+        <el-table-column label="操作" width="140" fixed="right">
+          <template #default="{ row }">
+            <template v-if="isManual(row)">
+              <el-button size="small" data-test="record-manual-edit" @click="openManualPunch(row)">編輯</el-button>
+              <el-button
+                size="small"
+                type="danger"
+                plain
+                :loading="deletingId === row._id"
+                data-test="record-manual-delete"
+                @click="deleteManualPunch(row)"
+              >
+                刪除
+              </el-button>
+            </template>
+          </template>
+        </el-table-column>
       </el-table>
 
       <el-pagination
@@ -109,14 +135,25 @@
       v-model="attendanceImportVisible"
       @import-complete="handleAttendanceImportComplete"
     />
+
+    <AttendanceManualPunchDialog
+      v-model="manualPunchVisible"
+      :employees="employees"
+      :employees-loading="employeesLoading"
+      :record="manualPunchRecord"
+      @saved="handleManualPunchSaved"
+    />
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { apiFetch } from '../../api'
 import PageHeader from '../PageHeader.vue'
 import AttendanceImportDialog from './AttendanceImportDialog.vue'
+import AttendanceManualPunchDialog from './AttendanceManualPunchDialog.vue'
+import { manualPunchErrorText } from '../../utils/attendanceManualPunch'
 import { attendanceSourceLabel, attendanceSourceTagType, resolveAttendanceSource } from '../../utils/attendanceSource'
 import { formatTaiwanDateTime, shiftDateKey, taiwanDateKey, taiwanWeekday } from '../../utils/dateFormatter'
 
@@ -134,6 +171,11 @@ const ACTION_LABELS = {
 const SOURCE_OPTIONS = ['online', 'import', 'manual', 'legacy'].map((value) => ({ value, label: attendanceSourceLabel(value) }))
 
 const attendanceImportVisible = ref(false)
+const manualPunchVisible = ref(false)
+// 要編輯的補登記錄；null 是新增
+const manualPunchRecord = ref(null)
+// 正在刪除的補登記錄（按鈕顯示 loading，擋住重複送出）
+const deletingId = ref('')
 const employees = ref([])
 const employeesLoading = ref(false)
 const records = ref([])
@@ -231,12 +273,71 @@ function handleAttendanceImportComplete() {
   fetchRecords()
 }
 
+function isManual(row) {
+  return resolveAttendanceSource(row?.source) === 'manual'
+}
+
+function personName(value) {
+  return (value && typeof value === 'object' && value.name) || ''
+}
+
+// 補登的記錄：誰補登、最後誰在什麼時候修改
+function manualPunchInfo(row) {
+  const lines = [`補登：${personName(row.createdBy) || '（不明）'}`]
+  if (row.updatedBy || row.updatedAt) {
+    const when = row.updatedAt ? ` ${formatTaiwanDateTime(row.updatedAt)}` : ''
+    lines.push(`修改：${personName(row.updatedBy) || '（不明）'}${when}`)
+  }
+  return lines.join('；')
+}
+
+function openManualPunch(row = null) {
+  manualPunchRecord.value = row
+  manualPunchVisible.value = true
+}
+
+// 補登、修改後重新查詢：記錄在目前的日期範圍內會直接出現（成功訊息由對話框顯示）
+function handleManualPunchSaved() {
+  fetchRecords()
+}
+
+async function deleteManualPunch(row) {
+  if (deletingId.value) return
+  const who = row.employee?.name || '這位員工'
+  const when = formatTaiwanDateTime(row.timestamp)
+  const action = ACTION_LABELS[row.action] || row.action
+  try {
+    await ElMessageBox.confirm(
+      `確定要刪除${who} ${when} 補登的「${action}」嗎？刪除後這筆打卡不再計入出勤、工時與薪資。`,
+      '刪除補登打卡',
+      { type: 'warning', confirmButtonText: '刪除', cancelButtonText: '取消', confirmButtonClass: 'el-button--danger' }
+    )
+  } catch {
+    return
+  }
+  deletingId.value = row._id
+  try {
+    const res = await apiFetch(`/api/attendance/manual/${row._id}`, { method: 'DELETE' })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) {
+      ElMessage.error(`刪除失敗：${manualPunchErrorText(res.status, data, '請稍後再試')}`)
+      return
+    }
+    ElMessage.success('已刪除補登打卡')
+    fetchRecords()
+  } catch {
+    ElMessage.error('刪除失敗：網路連線異常，請確認網路後再試一次')
+  } finally {
+    deletingId.value = ''
+  }
+}
+
 onMounted(() => {
   loadEmployees()
   fetchRecords()
 })
 
-defineExpose({ filters, records, filteredRecords, fetchRecords, loadError, truncated })
+defineExpose({ filters, records, filteredRecords, fetchRecords, loadError, truncated, openManualPunch, deleteManualPunch })
 </script>
 
 <style scoped>

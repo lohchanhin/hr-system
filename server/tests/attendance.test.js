@@ -139,7 +139,12 @@ describe('Attendance API', () => {
     expect(mockAttendanceRecord.find).toHaveBeenCalledWith({});
     expect(sortMock).toHaveBeenCalledWith({ timestamp: -1 });
     // 只附上辨識員工用的欄位，不再把整份員工資料（薪資、帳號等）跟著每一筆打卡回傳
-    expect(populateMock).toHaveBeenCalledWith('employee', 'name employeeId department subDepartment');
+    // 補登、修改的人也只附姓名
+    expect(populateMock).toHaveBeenCalledWith([
+      { path: 'employee', select: 'name employeeId department subDepartment' },
+      { path: 'createdBy', select: 'name' },
+      { path: 'updatedBy', select: 'name' },
+    ]);
     expect(res.status).toBe(200);
     expect(res.body).toEqual(fakeRecords);
   });
