@@ -117,6 +117,32 @@ describe('parseTimestamp', () => {
 })
 
 describe('attendanceImportController', () => {
+  // 人資管理員也可以匯入（路由已放行，以前控制器只認 admin，人資管理員一律 403）；主管、員工不行
+  it('人資管理員可以匯入考勤，主管與員工回 403', async () => {
+    const buffer = await createWorkbookBuffer([
+      { USERID: 'H001', CHECKTIME: '2024-01-05 08:15:00', CHECKTYPE: 'I' }
+    ])
+    mockEmployeeFindWith([{ _id: 'emp-hr', employeeId: 'H001', name: 'HR' }])
+    const makeReq = (role) => ({
+      user: { role },
+      file: { buffer, mimetype: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', originalname: 'attendance.xlsx' },
+      body: { options: JSON.stringify({ timezone: 'Asia/Taipei', dryRun: false }) }
+    })
+
+    const allowed = createMockRes()
+    await importAttendanceRecords(makeReq('hr_admin'), allowed)
+    expect(allowed.status).not.toHaveBeenCalledWith(403)
+    expect(mockAttendanceRecord.insertMany).toHaveBeenCalledTimes(1)
+
+    for (const role of ['supervisor', 'employee']) {
+      const denied = createMockRes()
+      await importAttendanceRecords(makeReq(role), denied)
+      expect(denied.status).toHaveBeenCalledWith(403)
+      expect(denied.json).toHaveBeenCalledWith(expect.objectContaining({ error: '僅限管理者或人資管理員匯入考勤資料' }))
+    }
+    expect(mockAttendanceRecord.insertMany).toHaveBeenCalledTimes(1)
+  })
+
   it('會解析欄位並轉換為 clockIn 動作與 UTC 時間', async () => {
     const buffer = await createWorkbookBuffer([
       { USERID: 'A001', CHECKTIME: '2024-01-05 08:15:00', CHECKTYPE: 'I', REMARK: '早班' }

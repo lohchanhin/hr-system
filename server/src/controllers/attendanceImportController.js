@@ -892,9 +892,12 @@ async function iterateRecords({
   await iterateXlsxRecords({ createStream, headerPairs, mappings, timezone, onRow })
 }
 
+// 可以匯入考勤的角色：與路由（attendanceRoutes 的 authorizeRoles）及手動補登相同。以前這裡只放行 admin，人資管理員在路由放行後仍被擋下
+const ATTENDANCE_IMPORT_ROLES = new Set(['admin', 'hr_admin'])
+
 export async function importAttendanceRecords(req, res) {
-  if (!req.user || req.user.role !== 'admin') {
-    res.status(403).json({ message: '僅限管理者匯入考勤資料' })
+  if (!req.user || !ATTENDANCE_IMPORT_ROLES.has(req.user.role)) {
+    res.status(403).json({ error: '僅限管理者或人資管理員匯入考勤資料', message: '僅限管理者或人資管理員匯入考勤資料' })
     return
   }
 
