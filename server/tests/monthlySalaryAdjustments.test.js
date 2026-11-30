@@ -180,6 +180,8 @@ describe('Monthly Salary Adjustments', () => {
 
       expect(doc.monthlySalaryAdjustments).toEqual({
         healthInsuranceFee: 750,
+        // 勞保費自付額沒填：null＝薪資計算時依級距自動計算
+        laborInsuranceFee: null,
         debtGarnishment: 1000,
         otherDeductions: 0,
         performanceBonus: 2500,
